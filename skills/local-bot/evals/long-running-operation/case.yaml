@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: long-running-operation
+expected_outcome: |
+  fixes.md persists pending requests before submitting and, on start, posts outbox files that exist or times out the rest without resubmitting; checks the agent is not blocked before submitting, DMs the owner when it is, and tells users; holds new requests for a blocked session; rotates the session when its context grows long with state kept in a file the new session reads, plus the agent instruction re-given; and runs the bridge under a supervisor with restart.
+context:
+  scaffold_script: place-files.sh
