@@ -37,7 +37,8 @@ Every rule here assumes that anyone who can send the bot a message is a stranger
 
 ## Approvals
 
-- **The bridge never answers the agent's permission prompts, and never sends keys to its terminal.** **Why**: a bridge that presses "yes" makes every allowed user an approver of every tool call.
+- **The bridge never answers the agent's permission prompts on its own, and never sends keys to its terminal, with one exception below.** **Why**: a bridge that presses "yes" makes every allowed user an approver of every tool call.
+- **The one exception: relay a single yes or no for the owner's approval command, and only when all of these hold**: the command comes from the owner's user ID, in a DM; it names a request id that is still pending; and the session is still `blocked` on the same prompt the bridge reported in its DM (check the status again just before sending). Send that one answer and nothing else, and audit it. **Why**: without these checks, an approval typed for one prompt answers a different one that appeared since, and any free text from chat becomes keystrokes in the owner's session.
 - **When the agent is `blocked`, DM the owner the request id, the route, the user, and what is pending.** The owner acts at the machine, or with an explicit approval command that the bridge accepts only from the owner's user ID in a DM. **Why**: an approval anyone could type in a channel is no approval.
 - **Require that approval for anything outside the route's scope and for every write to an external system** (a message to another channel, a ticket, a commit, a deploy, a database write). See `principle-hand-production-to-a-person`. **Why**: these are the actions a prompt injection is written to reach.
 - **Tie each approval to one request id and expire it.** **Why**: an open-ended approval approves the next request too.
@@ -50,7 +51,7 @@ Every rule here assumes that anyone who can send the bot a message is a stranger
 
 ## Abuse and accidents
 
-- **Dedupe by the chat app's event id.** **Why**: chat apps retry deliveries; without dedupe one message runs twice, and a write runs twice.
+- **Dedupe by the chat app's event id, and persist the ids seen (or keep the event id in the persisted request store and check against it).** **Why**: chat apps retry deliveries, also after the bridge restarts; an in-memory dedupe forgets the id at restart, and the redelivered message runs a write twice.
 - **Rate limit per user and per route.** **Why**: one user, or a loop between two bots, can fill the queue and the owner's bill.
 - **Bound the queue, and reply "busy, try later" when it is full.** **Why**: an unbounded queue grows until the machine runs out of memory or the answers are hours late.
 - **Give the owner a kill switch command: stop accepting requests, keep the sessions running.** **Why**: during an incident the owner must stop new input without losing the agents' state.

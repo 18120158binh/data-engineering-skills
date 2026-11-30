@@ -19,7 +19,7 @@ Go through each item against the code and config. For each failure, give the fil
 - [ ] A chat token is readable by the agent: in its environment, its working directory, the config, the prompt, or the repository.
 - [ ] Chat text reaches a shell: an f-string or concatenation passed to `shell=True`, `os.system`, `sh -c`, or backticks.
 - [ ] No allowlist, an allowlist by display name, or a check that runs only once per connection.
-- [ ] The bridge answers permission prompts or sends keys to the agent's terminal.
+- [ ] The bridge answers permission prompts or sends keys to the agent's terminal, other than a single yes or no for an owner approval command sent in a DM, naming a live request id, while the session is still blocked on that same prompt.
 - [ ] The answer is scraped from the terminal (`herdr agent read`) instead of read from the outbox file.
 - [ ] The outbox path comes from the agent's output or from chat, or request ids are not validated.
 - [ ] An inbound port is open without signature verification.
@@ -35,7 +35,7 @@ Go through each item against the code and config. For each failure, give the fil
 
 **Operations**
 
-- [ ] No dedupe by event id, no rate limit, or an unbounded queue.
+- [ ] No dedupe by event id, dedupe that forgets the ids at restart, no rate limit, or an unbounded queue.
 - [ ] No supervisor, no reconnect.
 - [ ] Pending requests live only in memory; a restart loses them or resubmits them.
 - [ ] No health check before submitting; a blocked agent is found only by timeout.

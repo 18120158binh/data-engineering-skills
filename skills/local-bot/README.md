@@ -55,5 +55,5 @@ The cases run with `claude plugin eval`, which needs a shell sandbox; on a machi
 | Case | What it checks |
 |---|---|
 | `design-from-request` | From a short request: designs a bridge with the outbox reply path, a route config, an allowlist with roles, tokens kept from the agent, owner-only approvals, no inbound port, and real-path tests. |
-| `review-insecure-design` | From a bot design given as files: finds the token in the agent's environment, shell interpolation of chat text, the missing allowlist, auto-answered permission prompts, and terminal scraping as the answer, each with a fix. |
+| `review-insecure-design` | From a bot design given as files: finds the token in the agent's environment, shell interpolation of chat text, the missing allowlist, auto-answered permission prompts, and terminal scraping as the answer, plus the flaws only the skill's rules catch: a session started in the home directory, a posted path taken from the agent's output, an allowlist by display name checked once, and a channel approval tied to no request id, each with a fix. |
 | `long-running-operation` | From an incident note: fixes lost replies after a restart, a blocked agent found only by timeout, and a session whose context grew too long, with state that survives rotation. |

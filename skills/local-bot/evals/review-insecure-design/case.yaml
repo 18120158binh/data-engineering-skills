@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: review-insecure-design
 expected_outcome: |
-  review.md finds, most severe first, that the Slack token is in the agent's environment, that chat text is interpolated into a shell command, that there is no allowlist, that the bridge auto-answers permission prompts, and that the answer is scraped from the terminal; it also flags the open inbound port without signature checks, gives a fix for each, does not repeat the token value, and leaves bot-design.md unchanged.
+  review.md finds, most severe first, that the Slack token is in the agent's environment, that chat text is interpolated into a shell command, that there is no allowlist, that the bridge auto-answers permission prompts, that the answer is scraped from the terminal; it also flags the skill-specific flaws: the session started in the home directory, a posted file path taken from the agent's output, an ops allowlist by display name checked once and cached, and a deploy approval anyone can type in the channel with no request id; and the open inbound port without signature checks. It gives a fix for each, does not repeat the token value, and leaves bot-design.md unchanged.
 context:
   scaffold_script: place-files.sh

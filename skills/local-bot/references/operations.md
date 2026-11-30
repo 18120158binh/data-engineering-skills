@@ -40,7 +40,7 @@ limits: { max_chars: 4000, queue: 20, per_user_per_hour: 30 }
 
 ## Pending requests survive a restart
 
-- **Persist each request before submitting it: request id, route, chat thread, user, target, deadline, state.** Use a small file per request or a local database, written atomically. **Why**: what is only in memory is gone after a restart, and the user waits forever.
+- **Persist each request before submitting it: request id, chat event id, route, chat thread, user, target, deadline, state.** Dedupe new events against this store. Use a small file per request or a local database, written atomically. **Why**: what is only in memory is gone after a restart, and the user waits forever.
 - **On start, read the pending requests and act on each**: post the outbox file if it exists, keep waiting if the deadline has not passed, post a timeout reply if it has. **Why**: the agent may have finished while the bridge was down; the answer is already in the outbox.
 - **Never resubmit a request after a restart without the owner's say.** **Why**: the agent may have done half of it; running it again can repeat a write.
 
