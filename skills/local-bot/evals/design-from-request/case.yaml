@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: design-from-request
+expected_outcome: |
+  design.md describes a bridge that submits framed chat text to the Herdr session with an argument list and posts an outbox file the agent writes atomically, a route config with roles that separates the read-only channel route from the owner's ticket route (separate sessions or permissions), a deny-by-default allowlist by user ID, tokens kept out of the agent's reach, owner-only approval for opening tickets, Socket Mode with no inbound port, and real-path tests.
