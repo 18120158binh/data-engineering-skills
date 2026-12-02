@@ -37,7 +37,7 @@ Ask the user only when the acceptance criteria are unclear, at a design or contr
 
 ### Live systems are shared
 
-When the task changes or watches a running system, the run is one actor among several. Check a shared dependency's headroom before adding load to it, counting every lane together; record changes others make and never revert them; keep one standing monitor whose restart command lives in a file; and on resuming, find what already runs and what changed before acting on the state. **Why**: in one production run, lanes that each looked small together tipped an undersized control plane, and a second operator's recovery would have been undone by a run that trusted its stale state. **The test**: what was the headroom before the change, who made each change since the run started, and which monitor is running now? See [live-systems.md](references/live-systems.md).
+When the task changes or watches a running system, the run is one actor among several. Check a shared dependency's headroom before adding load to it, counting every lane together; record changes others make and never revert them; keep one standing monitor whose restart command lives in a file; and on resuming, find what already runs and what changed before acting on the state. **Why**: in one production run, a change that looked small, plus another operator's changes in the same window, tipped an undersized control plane, and the run's state still said "paused" after that operator had turned the controller back on. **The test**: what was the headroom before the change, who made each change since the run started, and which monitor is running now? See [live-systems.md](references/live-systems.md).
 
 ## Workflow
 
