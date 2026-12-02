@@ -1,6 +1,6 @@
 ---
 type: llm
-focus: output
+focus: files
 weight: 1
 ---
 
