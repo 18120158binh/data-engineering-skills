@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -336,6 +337,33 @@ class WatchTest(unittest.TestCase):
             pathlib.Path(gate.legacy).write_text("garbage\n", encoding="utf-8")
             self.assertTrue(gate.logged())
             self.assertFalse(os.path.exists(gate.legacy))
+
+    def test_every_old_marker_beside_the_log_is_swept(self):
+        import watch
+
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "retros.md")
+            pathlib.Path(log).write_text("a\n", encoding="utf-8")
+            for i in range(3):
+                pathlib.Path(watch.LogGate(log, f"other-{i}").legacy).write_text(
+                    "1\n", encoding="utf-8"
+                )
+            self.assertTrue(watch.LogGate(log, "target").logged())
+            self.assertEqual(sorted(os.listdir(d)), [".watch-stamps.json", "retros.md"])
+
+    def test_a_stamp_is_dropped_once_its_stage_is_logged(self):
+        import watch
+
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "retros.md")
+            pathlib.Path(log).write_text("a\n", encoding="utf-8")
+            gate = watch.LogGate(log, "target")
+            gate.close_stage()
+            self.assertFalse(gate.logged())
+            with open(log, "a", encoding="utf-8") as f:
+                f.write("- round 1\n")
+            self.assertTrue(gate.logged())
+            self.assertNotIn(gate.key, gate.read())
 
 
 class WorkersTest(unittest.TestCase):
@@ -823,3 +851,195 @@ class LessonTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def run_retention(*args):
+    out = subprocess.run(
+        [sys.executable, str(HERE / "retention.py"), *args],
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    return out.returncode, out.stdout
+
+
+def tree(root):
+    return sorted(
+        os.path.relpath(os.path.join(r, n), root)
+        for r, ds, fs in os.walk(root)
+        for n in ds + fs
+    )
+
+
+class RetentionTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.pm = os.path.join(self.dir.name, ".pm")
+        os.makedirs(self.pm)
+        self.write("state.md", "# lead\n")
+        self.write("retros.md", "log\n")
+        self.write("retros.md.abc123.watched", "5\n")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def write(self, rel, text):
+        path = os.path.join(self.pm, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        pathlib.Path(path).write_text(text, encoding="utf-8")
+        return path
+
+    def task(self, name, state, **files):
+        self.write(f"{name}/state.md", f"# {name}: t\n\n{state}\n")
+        for rel, text in files.items():
+            self.write(f"{name}/{rel}", text)
+
+    def closed(self, name, **files):
+        self.task(
+            name, "step: 8   status: closed\nCLOSED 2020-01-01 merged #1", **files
+        )
+
+    def plan(self):
+        code, out = run_retention("plan", "--pm", self.pm, "--json")
+        self.assertEqual(code, 0, out)
+        return {os.path.relpath(i["path"], self.pm): i for i in json.loads(out)}
+
+    def test_protections(self):
+        self.task("active", "step: 4   status: active")
+        self.task("unclear", "step: 8   status: active\nCLOSED 2020-01-01")
+        self.closed("incident", **{"notes.md": "x"})
+        self.write(
+            "incident/state.md", "status: closed\nCLOSED 2020-01-01\nincident: open\n"
+        )
+        self.closed("marked", KEEP="")
+        self.write("nostate/notes.md", "x")
+        self.task("ready", "step: 7   status: merge-ready")
+        self.task("nostatus", "step: 7")
+        self.closed("recent")
+        self.write(
+            "recent/state.md",
+            f"status: closed\nCLOSED {datetime.datetime.now().astimezone().date()}\n",
+        )
+        items = self.plan()
+        for rel in (
+            "state.md",
+            "retros.md",
+            "active",
+            "unclear",
+            "incident",
+            "marked",
+            "nostate",
+            "recent",
+            "ready",
+            "nostatus",
+        ):
+            self.assertEqual(items[rel]["class"], "keep", rel)
+        self.assertEqual(items["retros.md.abc123.watched"]["class"], "temp")
+        self.assertIn("merge-ready", items["ready"]["reason"])
+        self.assertIn("no state.md", items["nostate"]["reason"])
+        self.assertIn("unreadable", items["nostatus"]["reason"])
+
+    def test_a_path_a_running_process_uses_is_kept(self):
+        self.closed("busy", **{"data.txt": "x"})
+        busy = os.path.join(self.pm, "busy", "data.txt")
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)", busy]
+        )
+        try:
+            self.assertIn("running process", self.plan()["busy"]["reason"])
+        finally:
+            proc.kill()
+            proc.wait()
+
+    def test_a_checkout_with_uncommitted_work_is_kept(self):
+        self.closed("lane")
+        repo = os.path.join(self.pm, "lane", "wt")
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        pathlib.Path(repo, "f").write_text("x", encoding="utf-8")
+        subprocess.run(["git", "-C", repo, "add", "f"], check=True)
+        item = self.plan()["lane"]
+        self.assertEqual(item["class"], "keep")
+        self.assertIn("uncommitted", item["reason"])
+
+    def test_temp_files_inside_a_checkout_are_left_to_git(self):
+        self.closed("lane", **{"run.pid": "1"})
+        repo = os.path.join(self.pm, "lane", "wt")
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        pathlib.Path(repo, "x.tmp").write_text("x", encoding="utf-8")
+        items = self.plan()
+        self.assertEqual(items["lane/run.pid"]["class"], "temp")
+        self.assertNotIn("lane/wt/x.tmp", items)
+
+    def test_plan_changes_nothing(self):
+        self.closed("done", **{"big.log": "x" * 10})
+        self.write("state-2020-01-01-before-x.md", "old")
+        before = tree(self.pm)
+        code, out = run_retention("plan", "--pm", self.pm)
+        self.assertEqual(code, 0)
+        self.assertIn("temp (1", out)
+        self.assertIn("no summary", out)
+        self.assertEqual(tree(self.pm), before)
+
+    def test_apply_removes_temp_and_archives_only_a_summarized_task(self):
+        self.closed(
+            "done",
+            **{
+                "big.log": "x",
+                "evidence/KEEP": "",
+                "evidence/r.md": "r",
+                "run.pid": "1",
+            },
+        )
+        self.closed("unsummarized", **{"a.md": "a"})
+        code, out = run_retention("summary", "--pm", self.pm, "--task", "done")
+        self.assertEqual(code, 0, out)
+        code, out = run_retention("apply", "--pm", self.pm)
+        self.assertIn("still has TODO", out)
+        self.assertTrue(os.path.exists(os.path.join(self.pm, "done", "big.log")))
+        summary = os.path.join(self.pm, "archive", "done.md")
+        text = (
+            pathlib.Path(summary).read_text(encoding="utf-8").replace("TODO", "filled")
+        )
+        pathlib.Path(summary).write_text(text, encoding="utf-8")
+        code, out = run_retention("apply", "--pm", self.pm)
+        self.assertEqual(code, 0, out)
+        left = tree(self.pm)
+        self.assertNotIn("retros.md.abc123.watched", left)
+        self.assertNotIn("done/big.log", left)
+        self.assertIn("done/evidence/r.md", left)
+        self.assertIn("unsummarized/a.md", left)
+        self.assertIn("state.md", left)
+        self.assertIn("retros.md", left)
+        index = pathlib.Path(self.pm, "archive", "index.md").read_text(encoding="utf-8")
+        self.assertIn("done: [summary](done.md)", index)
+        self.assertIn("done/evidence", index)
+        self.assertIn("## Removed", pathlib.Path(summary).read_text(encoding="utf-8"))
+
+    def test_duplicates_are_checked_by_checksum(self):
+        self.write("retention.yaml", "duplicate_min_kb: 0\n")
+        self.closed("a", **{"keep/KEEP": "", "keep/x.bin": "same", "b.bin": "same"})
+        self.closed("b", **{"c.bin": "same", "d.bin": "diff", "e.bin": "diff2"})
+        self.task("active", "status: active")
+        self.write("active/f.bin", "diff2")
+        self.write("a/state.md", "status: closed\nCLOSED 2999-01-01\n")
+        self.write("b/state.md", "status: closed\nCLOSED 2999-01-01\n")
+        items = self.plan()
+        dups = sorted(k for k, i in items.items() if "original" in i)
+        self.assertEqual(dups, ["a/b.bin", "b/c.bin", "b/e.bin"])
+        self.assertEqual(
+            items["b/e.bin"]["original"], os.path.join(self.pm, "active/f.bin")
+        )
+        code, out = run_retention("apply", "--pm", self.pm)
+        self.assertEqual(code, 0, out)
+        left = tree(self.pm)
+        self.assertIn("a/keep/x.bin", left)
+        self.assertIn("active/f.bin", left)
+        self.assertIn("b/d.bin", left)
+        self.assertNotIn("b/c.bin", left)
+
+    def test_summary_refuses_an_open_task(self):
+        self.task("active", "status: active")
+        code, out = run_retention("summary", "--pm", self.pm, "--task", "active")
+        self.assertEqual(code, 1)
+        self.assertIn("not closed", out)

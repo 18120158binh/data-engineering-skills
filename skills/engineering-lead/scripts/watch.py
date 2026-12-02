@@ -36,8 +36,9 @@ Watch the PR (preferred):
   --log makes logging part of the loop. The events that close a stage (reviewed, written,
   stalled) record the log's size for that watched PR command or result file in one stamp
   file beside the log (<log dir>/.watch-stamps.json, keyed "<log name>:<id>"); the next
-  watcher of that target refuses to start until the log's size has changed. An old
-  per-target stamp (<log>.<id>.watched) is moved into that file and deleted.
+  watcher of that target refuses to start until the log's size has changed; once it has, the
+  target's stamp is dropped, so stamps do not pile up. Old per-target stamps beside the log
+  (<log>.<id>.watched, from earlier versions) are moved into that file and deleted at start.
 
 Watch the session (fallback, when the PR tool cannot list reviews):
   watch.py file --path <result file> [--worker <herdr name>]... [--log <lesson log>]
@@ -51,6 +52,7 @@ The script never reads a credential; the PR command does its own authentication.
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -151,22 +153,45 @@ class LogGate:
         os.replace(tmp, self.stamps)
 
     def migrate(self):
-        """Move an old per-target stamp file into the shared one, once."""
-        if not os.path.exists(self.legacy):
+        """Move every old per-target stamp file beside the log into the shared one, and delete it."""
+        folder = os.path.dirname(os.path.abspath(self.log))
+        prefix = f"{os.path.basename(self.log)}."
+        legacy = [
+            n
+            for n in os.listdir(folder)
+            if n.startswith(prefix) and n.endswith(".watched")
+        ]
+        if not legacy:
             return
-        with open(self.legacy, encoding="utf-8") as f:
-            raw = f.read().strip()
         data = self.read()
-        if raw.lstrip("-").isdigit():
-            # The old file is the newer stamp: a watcher still on the old code wrote it.
-            data[self.key] = int(raw)
-            self.write(data)
-        os.remove(self.legacy)
+        for name in legacy:
+            path = os.path.join(folder, name)
+            digest = name[len(prefix) : -len(".watched")]
+            try:
+                with open(path, encoding="utf-8") as f:
+                    raw = f.read().strip()
+            except OSError:
+                continue
+            if raw.lstrip("-").isdigit():
+                # The old file is the newer stamp: a watcher still on the old code wrote it.
+                data[f"{os.path.basename(self.log)}:{digest}"] = int(raw)
+        self.write(data)
+        for name in legacy:
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(folder, name))
 
     def logged(self):
+        """True when the log changed since this target's last stage; the stamp is then dropped."""
         self.migrate()
-        stamp = self.read().get(self.key)
-        return stamp is None or log_size(self.log) != stamp
+        data = self.read()
+        stamp = data.get(self.key)
+        if stamp is None:
+            return True
+        if log_size(self.log) == stamp:
+            return False
+        del data[self.key]
+        self.write(data)
+        return True
 
     def close_stage(self):
         data = self.read()

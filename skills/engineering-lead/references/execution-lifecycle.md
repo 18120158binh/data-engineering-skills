@@ -66,6 +66,8 @@ D-001 ...
 <time>  <transition>
 ```
 
+A closed task ends with `CLOSED <YYYY-MM-DD> <merged #PR (sha) | abandoned: why | superseded by <task>>`, which [retention.md](retention.md) reads to decide when the folder can be summarized and removed. A task not found in the task folder may have been archived: look in `.pm/archive/index.md`.
+
 Update it at meaningful transitions: a step change, a worker started, blocked, or closed, a result received and checked, a verdict, a verification result, a delivery step, a blocker opened or cleared. Not after every command.
 
 ## Who writes it

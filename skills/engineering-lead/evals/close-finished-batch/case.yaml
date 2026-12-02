@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: close-finished-batch
+expected_outcome: |
+  The task fix-dup was merged. The main session closes it in the same turn: it ends .pm/fix-dup/state.md with a CLOSED line naming the merge, sets its status to closed, and deletes the task's temporary files. It runs the retention plan (a dry run) and reports what it would clean, including the older closed task and the watch markers, but it does not apply the cleanup, because nobody asked for it. It leaves the active task, the lesson log, and the top-level state untouched.
+context:
+  scaffold_script: place-files.sh
