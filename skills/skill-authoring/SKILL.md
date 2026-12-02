@@ -1,19 +1,19 @@
 ---
 name: skill-authoring
-description: Create, write, organize, and maintain agent skills. Turns the owner's experience, and evidence from real work, into components, and packages them into generic skills. Use it when creating a new skill, turning experience, lessons, review comments, or incident notes into skills, adding to, splitting, merging, or retiring a skill, reviewing a skill draft, or when someone says "write a skill for this", "package what I know", or "make this a skill".
+description: Create, write, organize, and maintain agent skills. Turns the owner's experience, and evidence from real work, into components, and packages them into generic skills. Turns what the owner knows, evidence from real work, and runs without a skill into a generic skill whose rules each prevent a known failure and are tested with and without the skill. It prevents skills that sound right but change nothing, copy rules that already live elsewhere, or break when moved to another project. Do not use it for a one-off task, or when a run without a skill already does the job well.
 metadata:
   version: "0.1"
 ---
 
 # Skill authoring
 
-Use it when creating a new skill, turning experience, lessons, review comments, or incident notes into skills, adding to, splitting, merging, or retiring a skill, reviewing a skill draft, or when someone says "write a skill for this", "package what I know", or "make this a skill".
+Turns what the owner knows, evidence from real work, and runs without a skill into a generic skill whose rules each prevent a known failure and are tested with and without the skill. It prevents skills that sound right but change nothing, copy rules that already live elsewhere, or break when moved to another project. Do not use it for a one-off task, or when a run without a skill already does the job well.
 
 ## Principles
 
 ### Keep the skill generic
 
-A skill should work in any project. Project names, paths, tools, and versions are inputs or labeled examples, not fixed requirements; a requirement that must stay fixed goes in a guide under `references/`. Link another skill only when the task cannot be finished without it. **Why**: a skill tied to one project, or to a web of neighboring skills, breaks when it is moved. **The test**: would the skill work, unchanged, in a project that has none of the other skills?
+A skill should work in any project. Project names, paths, tools, and versions are inputs or labeled examples, not fixed requirements. Detailed requirements go in a guide under `references/`; a mandatory invariant, a hard limit such as never losing data, stays stated in `SKILL.md` itself, where every run reads it and a reviewer can check it. Link another skill only when the task cannot be finished without it. **Why**: a skill tied to one project, or to a web of neighboring skills, breaks when it is moved. **The test**: would the skill work, unchanged, in a project that has none of the other skills?
 
 ### Explain the reason, leave room for judgment
 
@@ -50,14 +50,7 @@ If deleting a sentence would not change what the agent does, delete it. **Why**:
 ## Steps
 
 1. **See how the project keeps skills.** Where skills and principles live, any template, frontmatter fields, and how agent tests are written. Follow what is there; the defaults in the guides are for a project that has none. A rule there conflicts with the new lesson: raise the conflict with the owner.
-2. **Collect the experience.** A skill packages experience: what the owner has learned and tells the agent, evidence from real work, and best practices from internet sources. Have a conversation with the owner first, trying to learn:
-   - what the task is, and what a good result looks like;
-   - how the owner goes about it, and why in that order;
-   - what goes wrong, and how they notice;
-   - what they check before calling it done;
-   - one real case, walked through with its numbers.
-
-   Then collect evidence from real work: incidents, review comments, and past sessions, per [experience.md](references/experience.md). If the runs already do the job well and the owner has nothing to add, no skill is needed. Say so and stop.
+2. **Collect the experience.** A skill packages experience: what the owner has learned and tells the agent, evidence from real work, and best practices from internet sources. Talk with the owner first, then collect evidence from real work: incidents, review comments, and past sessions, per [experience.md](references/experience.md). Lacking both, run a few real requests without any skill. If those runs without a skill already do the job well and the owner has nothing to add, no skill is needed. Say so and stop.
 3. **Turn each lesson into a rule.** For each lesson, work out:
    - What failure does it prevent?
    - What is the rule, with the reason behind it, in a line or two?
@@ -72,7 +65,6 @@ If deleting a sentence would not change what the agent does, delete it. **Why**:
 8. **Hand it back for approval.** The owner approves the components before anyone relies on them, especially anything labeled inferred.
 
 ## Hand back
-
 
 Tell the owner, in whatever form reads best for the size of the change:
 

@@ -4,7 +4,15 @@ Read this at steps 2 to 4: to collect the experience a skill packages, turn each
 
 ## Ask the owner
 
-Use the questions in step 2 of `SKILL.md`. Ask one thing at a time, and skip what they have already told you, in the request or a document. Then write back what you heard as a short list of lessons, and let the owner confirm or correct each.
+Have a conversation with the owner, trying to learn:
+
+- what the task is, and what a good result looks like;
+- how the owner goes about it, and why in that order;
+- what goes wrong, and how they notice;
+- what they check before calling it done;
+- one real case, walked through with its numbers.
+
+Ask one thing at a time, and skip what they have already told you, in the request or a document. Then write back what you heard as a short list of lessons, and let the owner confirm or correct each.
 
 ## Collect evidence from real work
 
