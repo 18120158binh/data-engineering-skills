@@ -12,9 +12,12 @@ Classes:
              index, then the folder is removed (git checkouts inside it through git); files
              marked keep stay where they are
   snapshot   an old top-level state snapshot: moved to .pm/archive/snapshots/
+  expired    a file in the archive past archive_days; the index and the summaries stay
   keep       protected, with the reason: an active or unclear task, an open incident or RCA,
-             a path a running process uses, a keep mark, the lesson log, the top-level state,
-             a checkout with uncommitted or unpushed work, anything the script cannot decide
+             incident evidence, a task an open task refers to, its branch still existing,
+             a PR/MR not merged or closed (or not checkable), a path a running process names,
+             uses as its folder, or holds open, a keep mark, a lesson log, the top-level state,
+             a checkout with uncommitted, unpushed, or stashed work, anything it cannot decide
 
 Settings come from .pm/retention.yaml (flat keys, lists as "- item"); see references/retention.md.
 Exit code 0 when the plan or apply ran; 1 when apply refused or an action failed; 2 on a usage error.
@@ -30,16 +33,22 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 DEFAULTS = {
     "keep_days": 14,
     "size_cap_mb": 1024,
-    "lesson_log": "retros.md",
+    "archive_days": 90,
+    "recent_hours": 24,
+    "lesson_log": ["retros.md"],
     "temp": ["*.watched", "*.pid", "*port-forward*.log", "*.tmp"],
     "snapshots": ["state-*.md"],
-    "keep": [],
+    "keep": ["*incident*", "*rca*"],
     "duplicate_min_kb": 1024,
+    "pr_state_cmd": "",
 }
+PR_REF = re.compile(r"(?<![\w&/])[#!](\d+)\b")
+DONE_PR_STATES = ("merged", "closed")
 ALWAYS_KEEP = ("state.md", "retention.yaml", "archive", ".watch-stamps.json")
 KEEP_MARKS = (".keep", "KEEP")
 SUMMARY_HEADINGS = (
@@ -51,6 +60,13 @@ SUMMARY_HEADINGS = (
     "Unresolved",
     "Evidence",
 )
+
+
+def unquote(value):
+    q = value[:1]
+    if len(value) >= 2 and q in "\"'" and value[-1] == q and q not in value[1:-1]:
+        return value[1:-1]
+    return value
 
 
 def load_config(pm):
@@ -66,7 +82,7 @@ def load_config(pm):
                 continue
             item = re.match(r"\s+-\s+(.+)$", line)
             if item and key and isinstance(cfg.get(key), list):
-                cfg[key].append(item.group(1).strip().strip("\"'"))
+                cfg[key].append(unquote(item.group(1).strip()))
                 continue
             kv = re.match(r"([a-z_]+):\s*(.*)$", line)
             if not kv or kv.group(1) not in DEFAULTS:
@@ -77,14 +93,16 @@ def load_config(pm):
             elif isinstance(DEFAULTS[key], int):
                 cfg[key] = int(value)
             else:
-                cfg[key] = value.strip("\"'")
+                cfg[key] = unquote(value)
     return cfg
 
 
 def local_date(ts=None):
     """A date in the machine's local time zone."""
     now = dt.datetime.now().astimezone()
-    return (dt.datetime.fromtimestamp(ts, tz=now.tzinfo) if ts else now).date()
+    return (
+        dt.datetime.fromtimestamp(ts, tz=now.tzinfo) if ts is not None else now
+    ).date()
 
 
 def size_of(path):
@@ -116,32 +134,66 @@ def sha256(path):
 
 
 def process_refs():
-    """Command lines and working folders of running processes, or None when they cannot be read."""
-    refs = []
-    if os.path.isdir("/proc"):
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit() or int(pid) == os.getpid():
-                continue
-            try:
-                with open(f"/proc/{pid}/cmdline", "rb") as f:
-                    refs.extend(
-                        a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a
-                    )
-                refs.append(os.readlink(f"/proc/{pid}/cwd"))
-            except OSError:
-                continue
-        return refs
-    try:
-        out = subprocess.run(
-            ["ps", "-eo", "args="], capture_output=True, text=True, check=True
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
+    """Paths running processes use: arguments (resolved against the process's working folder),
+    working folders, and open files. None when they cannot all be read: no /proc, or a process of
+    this user whose open files cannot be listed."""
+    if not os.path.isdir("/proc"):
         return None
-    return out.split()
+    refs = Refs()
+    uid = os.getuid()
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        base = f"/proc/{pid}"
+        try:
+            own = os.stat(base).st_uid == uid
+            with open(f"{base}/cmdline", "rb") as f:
+                args = [
+                    a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a
+                ]
+            cwd = os.readlink(f"{base}/cwd")
+            fds = [os.readlink(f"{base}/fd/{fd}") for fd in os.listdir(f"{base}/fd")]
+        except FileNotFoundError:
+            continue  # the process ended
+        except OSError:
+            if own:
+                refs.opaque.append(comm(base))
+            continue  # another user's process: it cannot write to this user's files anyway
+        refs.append(cwd)
+        refs.extend(fds)
+        for arg in args:
+            refs.append(arg)
+            for part in re.split(r"[=\s]", arg):
+                if part and not os.path.isabs(part) and os.sep in part:
+                    refs.append(os.path.normpath(os.path.join(cwd, part)))
+    return refs
+
+
+class Refs(list):
+    """Paths in use, plus the names of this user's processes that could not be inspected."""
+
+    def __init__(self):
+        super().__init__()
+        self.opaque = []
+
+
+def comm(base):
+    try:
+        with open(f"{base}/comm", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return "?"
+
+
+def recent_unsure(path, refs, cfg):
+    """While some process cannot be inspected, a recently written file may be one it holds open."""
+    if refs is None or not refs.opaque:
+        return False
+    return time.time() - os.lstat(path).st_mtime < cfg["recent_hours"] * 3600
 
 
 def referenced(path, refs):
-    """True when a process argument or working folder is the path, inside it, or mentions it."""
+    """True when a process argument, working folder, or open file is the path, inside it, or mentions it."""
     pats = [
         re.compile(re.escape(p) + r"(?:/|$|[\s\"'])")
         for p in {path, os.path.realpath(path)}
@@ -161,11 +213,13 @@ def read_state(task_dir):
     )
     status = m.group(1).lower() if m else "unreadable"
     closed_line = re.search(r"^CLOSED\b(.*)$", text, re.MULTILINE)
-    if closed_line:
-        if status != "unreadable" and not status.startswith("closed"):
-            status = "contradictory"
-        else:
-            status = "closed"
+    is_closed = status.startswith("closed")
+    if closed_line and not is_closed:
+        status = "unsure: a CLOSED line without status: closed"
+    elif is_closed and not closed_line:
+        status = "unsure: status: closed without a CLOSED line"
+    elif is_closed:
+        status = "closed"
     date = None
     d = re.search(r"(\d{4}-\d{2}-\d{2})", closed_line.group(1)) if closed_line else None
     if d:
@@ -185,7 +239,10 @@ def open_incident(text):
 
 def git(path, *args):
     return subprocess.run(
-        ["git", "-C", path, *args], capture_output=True, text=True, check=False
+        ["git", "--no-optional-locks", "-C", path, *args],
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
@@ -214,12 +271,67 @@ def checkout_problem(path):
     unpushed = git(path, "log", "--branches", "--not", "--remotes", "--oneline")
     if unpushed.stdout.strip():
         return "a local branch has commits on no remote"
+    if os.path.isdir(os.path.join(path, ".git")):
+        stash = git(path, "stash", "list")
+        if stash.returncode or stash.stdout.strip():
+            return "it has stashed changes"
     return None
+
+
+def dependency_problem(name, path, text, open_texts, pm, cfg):
+    """Why a closed task is still needed elsewhere, or None."""
+    word = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])")
+    for other, other_text in open_texts.items():
+        if word.search(other_text):
+            return f"the open task {other} refers to it"
+    repo = os.path.dirname(pm)
+    for branch in re.findall(r"^\s*[-*]?\s*branch:\s*([\w./-]+)", text, re.MULTILINE):
+        found = git(
+            repo,
+            "for-each-ref",
+            "--format=%(refname)",
+            f"refs/heads/{branch}",
+            f"refs/remotes/*/{branch}",
+        )
+        if found.returncode == 0 and found.stdout.strip():
+            return f"its branch {branch} still exists"
+    closed_line = re.search(r"^CLOSED\b.*$", text, re.MULTILINE).group(0)
+    declared = set(PR_REF.findall(closed_line))
+    refs = sorted(set(PR_REF.findall(text)), key=int)
+    unchecked = [r for r in refs if r not in declared]
+    if not cfg["pr_state_cmd"]:
+        if unchecked:
+            return f"PR/MR {unchecked[0]} is not on the CLOSED line and pr_state_cmd is not set: unsure"
+        return None
+    for ref in refs:
+        out = subprocess.run(
+            cfg["pr_state_cmd"].replace("{n}", ref),
+            shell=True,
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=repo,
+        )
+        state = out.stdout.strip().lower()
+        if out.returncode or state not in DONE_PR_STATES:
+            return f"PR/MR {ref} is {state or 'unreadable'}"
+    return None
+
+
+def lesson_log(path, pm, cfg):
+    """True for a configured lesson log, or a file of the same name at any depth."""
+    rel = os.path.relpath(path, pm)
+    return rel in cfg["lesson_log"] or os.path.basename(path) in {
+        os.path.basename(p) for p in cfg["lesson_log"]
+    }
 
 
 def keep_marked(path, pm, cfg):
     rel = os.path.relpath(path, pm)
-    if any(fnmatch.fnmatch(rel, pat) for pat in cfg["keep"]):
+    name = os.path.basename(path)
+    if any(fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(name, p) for p in cfg["keep"]):
+        return True
+    if lesson_log(path, pm, cfg):
         return True
     return os.path.isdir(path) and any(
         os.path.exists(os.path.join(path, m)) for m in KEEP_MARKS
@@ -269,13 +381,13 @@ def plan(pm, cfg, refs, today=None):
             }
         )
 
-    protected = set(ALWAYS_KEEP) | {cfg["lesson_log"]}
+    protected = set(ALWAYS_KEEP)
     tasks = []
     for name in sorted(os.listdir(pm)):
         path = os.path.join(pm, name)
         if os.path.islink(path):
             add("keep", path, "a symlink: not followed")
-        elif name in protected:
+        elif name in protected or lesson_log(path, pm, cfg):
             add(
                 "keep", path, "protected (lesson log, top-level state, config, archive)"
             )
@@ -285,7 +397,10 @@ def plan(pm, cfg, refs, today=None):
             add("keep", path, "a running process uses it")
         elif os.path.isfile(path):
             if any(fnmatch.fnmatch(name, p) for p in cfg["temp"]):
-                add("temp", path, "temporary file")
+                if recent_unsure(path, refs, cfg):
+                    add("keep", path, "recent, and a process could not be inspected")
+                else:
+                    add("temp", path, "temporary file")
             elif any(fnmatch.fnmatch(name, p) for p in cfg["snapshots"]):
                 age = (today - local_date(os.path.getmtime(path))).days
                 if age >= cfg["keep_days"]:
@@ -297,19 +412,33 @@ def plan(pm, cfg, refs, today=None):
         else:
             tasks.append((name, path))
 
+    states = {name: read_state(path) for name, path in tasks}
+    open_texts = {n: st[2] for n, st in states.items() if st[0] not in (None, "closed")}
+    add_expired(add, pm, cfg, today)
     for name, path in tasks:
         if not os.listdir(path):
             add("temp", path, "empty task folder")
             continue
-        status, closed, text = read_state(path)
+        status, closed, text = states[name]
         if status is None:
-            add("keep", path, "no state.md: unsure; close it with a CLOSED line first")
+            if os.path.isfile(os.path.join(pm, "archive", f"{name}.md")):
+                add("keep", path, "archived; evidence kept in place")
+            else:
+                add(
+                    "keep",
+                    path,
+                    "no state.md: unsure; close it with a CLOSED line first",
+                )
             continue
         if status != "closed":
             add("keep", path, f"task status: {status}")
             continue
         if open_incident(text):
             add("keep", path, "an incident or RCA is still open")
+            continue
+        needed = dependency_problem(name, path, text, open_texts, pm, cfg)
+        if needed:
+            add("keep", path, needed)
             continue
         if refs is None:
             add("keep", path, "cannot read running processes: unsure")
@@ -323,12 +452,23 @@ def plan(pm, cfg, refs, today=None):
         if busy:
             add("keep", path, f"a running process uses {busy[0]}")
             continue
+        kept = kept_inside(path, pm, cfg)
         for dirpath, dirs, files in os.walk(path):
             if ".git" in dirs or ".git" in files:
                 dirs[:] = []  # a checkout's files belong to its repository
                 continue
+            dirs[:] = [d for d in dirs if os.path.join(dirpath, d) not in kept]
             for f in files:
+                if os.path.join(dirpath, f) in kept:
+                    continue
                 if any(fnmatch.fnmatch(f, p) for p in cfg["temp"]):
+                    if recent_unsure(os.path.join(dirpath, f), refs, cfg):
+                        add(
+                            "keep",
+                            os.path.join(dirpath, f),
+                            "recent, and a process could not be inspected",
+                        )
+                        continue
                     add(
                         "temp",
                         os.path.join(dirpath, f),
@@ -341,7 +481,7 @@ def plan(pm, cfg, refs, today=None):
                 path,
                 f"closed {age} days ago (keep_days {cfg['keep_days']})",
                 dedupe=True,
-                kept=kept_inside(path, pm, cfg),
+                kept=kept,
             )
             continue
         stuck = [(c, checkout_problem(c)) for c in checkouts(path)]
@@ -349,7 +489,6 @@ def plan(pm, cfg, refs, today=None):
         if stuck:
             add("keep", path, f"checkout {stuck[0][0]}: {stuck[0][1]}")
             continue
-        kept = kept_inside(path, pm, cfg)
         reason = f"closed {age} days ago"
         problem = summary_problem(pm, name)
         add(
@@ -366,6 +505,28 @@ def plan(pm, cfg, refs, today=None):
     return items
 
 
+def add_expired(add, pm, cfg, today):
+    """Files in the archive past archive_days, except the index, the summaries, and keep marks."""
+    archive = os.path.join(pm, "archive")
+    if not os.path.isdir(archive):
+        return
+    for root, dirs, files in os.walk(archive):
+        dirs[:] = [d for d in dirs if not keep_marked(os.path.join(root, d), pm, cfg)]
+        for f in files:
+            p = os.path.join(root, f)
+            if root == archive and f.endswith(".md"):
+                continue  # the index and the summaries are durable
+            if os.path.islink(p) or keep_marked(p, pm, cfg):
+                continue
+            age = (today - local_date(os.path.getmtime(p))).days
+            if age >= cfg["archive_days"]:
+                add(
+                    "expired",
+                    p,
+                    f"archived {age} days ago (archive_days {cfg['archive_days']})",
+                )
+
+
 def add_duplicates(items, pm, cfg):
     """Large copies inside closed tasks that stay for now, of a file found elsewhere in the task folder.
 
@@ -374,7 +535,10 @@ def add_duplicates(items, pm, cfg):
     """
     dedupable = [i for i in items if i.get("dedupe")]
     archived = [i["path"] for i in items if i["class"] == "archive" and i["ready"]]
-    skip = archived + [i["path"] for i in items if i["class"] in ("temp", "snapshot")]
+    skip = archived + [
+        i["path"] for i in items if i["class"] in ("temp", "snapshot", "expired")
+    ]
+    skip.append(os.path.join(pm, "archive"))
     kept = [k for i in dedupable for k in i.get("kept", [])]
 
     def under(p, roots):
@@ -391,7 +555,7 @@ def add_duplicates(items, pm, cfg):
             if s >= cfg["duplicate_min_kb"] * 1024:
                 by_size.setdefault(s, []).append(p)
     removable = [i["path"] for i in dedupable]
-    never = set(ALWAYS_KEEP) | {cfg["lesson_log"]}
+    never = set(ALWAYS_KEEP) | {os.path.basename(p) for p in cfg["lesson_log"]}
     for paths in by_size.values():
         if len(paths) < 2:
             continue
@@ -427,8 +591,8 @@ def show(text):
     return text.replace(os.getcwd() + os.sep, "")
 
 
-def report(items, cfg, pm):
-    order = ("temp", "snapshot", "archive", "keep")
+def report(items, cfg, pm, refs):
+    order = ("temp", "expired", "snapshot", "archive", "keep")
     for cls in order:
         rows = [i for i in items if i["class"] == cls]
         if not rows:
@@ -449,11 +613,17 @@ def report(items, cfg, pm):
             print(f"  {human(i['size']):>7}  {show(i['path'])}  {show(i['reason'])}")
             for k in i.get("kept", []):
                 print(f"           keeps {show(k)}")
+    if refs is not None and refs.opaque:
+        names = ", ".join(sorted(set(refs.opaque)))
+        print(
+            f"could not inspect: {names}; temporary files written in the last "
+            f"{cfg['recent_hours']} hours are kept"
+        )
     total = size_of(pm)
     freed = sum(
         i["size"]
         for i in items
-        if i["class"] == "temp" or (i["class"] == "archive" and i["ready"])
+        if i["class"] in ("temp", "expired") or (i["class"] == "archive" and i["ready"])
     )
     print(f"total {human(total)}; apply would free about {human(freed)}")
     if total > cfg["size_cap_mb"] * 1024 * 1024:
@@ -543,7 +713,7 @@ def apply(pm, cfg, refs):
         print("refused: cannot read running processes, so nothing is safe to remove")
         return 1
     today = local_date()
-    failed = 0
+    failed = done = 0
     for item in plan(pm, cfg, refs, today):
         path = item["path"]
         try:
@@ -556,7 +726,7 @@ def apply(pm, cfg, refs):
                     print(f"skipped {path}: checksums no longer match")
                     continue
                 os.remove(path)
-            elif item["class"] == "temp":
+            elif item["class"] in ("temp", "expired"):
                 remove(path)
             elif item["class"] == "snapshot":
                 dest = os.path.join(pm, "archive", "snapshots")
@@ -573,9 +743,12 @@ def apply(pm, cfg, refs):
             else:
                 continue
             print(f"{item['class']}: {show(path)} ({human(item['size'])})")
+            done += 1
         except (OSError, RuntimeError) as err:
             failed += 1
             print(f"failed {show(path)}: {err}")
+    if not done and not failed:
+        print("nothing to do")
     return 1 if failed else 0
 
 
@@ -628,7 +801,7 @@ PR/MR references with their merge SHAs.
 ## Lessons
 
 {section(text, "Retrospective")}
-See the lesson log: {cfg["lesson_log"]}.
+See the lesson log: {", ".join(cfg["lesson_log"])}.
 
 ## Unresolved
 
@@ -677,7 +850,7 @@ def main():
     else:
         if refs is None:
             print("cannot read running processes: every task is kept")
-        report(items, cfg, pm)
+        report(items, cfg, pm, refs)
 
 
 if __name__ == "__main__":

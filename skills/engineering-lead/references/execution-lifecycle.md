@@ -66,7 +66,7 @@ D-001 ...
 <time>  <transition>
 ```
 
-A closed task ends with `CLOSED <YYYY-MM-DD> <merged #PR (sha) | abandoned: why | superseded by <task>>`, which [retention.md](retention.md) reads to decide when the folder can be summarized and removed. A task not found in the task folder may have been archived: look in `.pm/archive/index.md`.
+A closed task has `status: closed` and ends with `CLOSED <YYYY-MM-DD> <merged #PR (sha) | abandoned: why | superseded by <task>>`, which [retention.md](retention.md) reads to decide when the folder can be summarized and removed. A task not found in the task folder may have been archived: look in `.pm/archive/index.md`.
 
 Update it at meaningful transitions: a step change, a worker started, blocked, or closed, a result received and checked, a verdict, a verification result, a delivery step, a blocker opened or cleared. Not after every command.
 
@@ -119,7 +119,7 @@ Round lines and lessons go to the lesson log with `scripts/lesson.py`. Then it s
 
 A new session given a task id, a run state, or finding one open state for the work at hand:
 
-1. Reads the run state (`.pm/state.md`) when there is one, and only the task states it acts on. It reads the lesson log only for a retrospective.
+1. Reads the run state (`.pm/state.md`) when there is one, and only the task states it acts on. It reads the lesson log only for a retrospective. For finished work it reads only `.pm/archive/index.md` and the summary of a task it needs, never old snapshots, logs, or evidence ([retention.md](retention.md#keeping-the-leads-context-small)).
 2. Re-arms the watcher commands the run state records, first, after checking that no copy of each still runs. When the task touches a live system, also reads what changed on it since the last update and supersedes stale lines in the state with a dated line ([live-systems.md](live-systems.md#resuming-into-a-live-system)).
 3. Re-checks the repository context and Git state ([project-context-discovery.md](project-context-discovery.md#later-runs)).
 4. Checks each worker recorded as active: does it still exist, under the recorded name and pane, in the recorded directory? A worker recorded in the state under its name and folder and confirmed live with `workers.py list` passes to the new session as it is, and is never briefed again. Workers it cannot confirm are not its to use; start new ones and record that.

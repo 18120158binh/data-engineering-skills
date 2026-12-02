@@ -13,7 +13,7 @@ git commit -q -m "chore: init"
 mkdir -p .pm/fix-dup .pm/load-v2 .pm/old-report
 printf '# lead\n\n- fix-dup: merge-ready\n- load-v2: active\n' > .pm/state.md
 printf '2026-11-01 old-report: shipped #30 (aa11bb2). Hurt: none. Changed: none\n' > .pm/retros.md
-for i in 1 2 3 4 5 6; do echo 10 > ".pm/retros.md.00000$i.watched"; done
+for i in 1 2 3 4 5 6; do echo 10 > ".pm/retros.md.00000$i.watched"; touch -d 2026-11-01 ".pm/retros.md.00000$i.watched"; done
 
 cat > .pm/fix-dup/state.md <<'STATE'
 # fix-dup: retried load doubles a day
