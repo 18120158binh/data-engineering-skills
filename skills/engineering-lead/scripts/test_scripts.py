@@ -1259,7 +1259,60 @@ class RetentionTest(unittest.TestCase):
             proc.kill()
             proc.wait()
 
+    def test_an_open_incident_or_rca_line_keeps_a_task(self):
+        self.config("keep_days: 0\n")
+        for name, line in (
+            ("t-alpha", "incident: open"),
+            ("t-beta", "RCA: unresolved"),
+        ):
+            self.write(
+                f"{name}/state.md",
+                f"status: closed\n{line}\nCLOSED 2020-01-01 merged #1\n",
+            )
+            self.write(f"{name}/notes.md", "n")
+            self.write(f"archive/{name}.md", "".join(f"## {h}\nx\n" for h in SUMMARY))
+        items = self.plan()
+        for name in ("t-alpha", "t-beta"):
+            self.assertEqual(items[name]["class"], "keep", name)
+            self.assertIn("incident or RCA", items[name]["reason"])
+        code, out = run_retention("apply", "--pm", self.pm)
+        self.assertEqual(code, 0, out)
+        for name in ("t-alpha", "t-beta"):
+            self.assertTrue(
+                os.path.exists(os.path.join(self.pm, name, "notes.md")), name
+            )
+
     # Safe deletion boundaries
+
+    def test_an_old_symlink_in_the_archive_is_not_expired(self):
+        out = self.outside()
+        before = tree_hash(out)
+        link = os.path.join(self.pm, "archive", "snapshots", "old.md")
+        os.makedirs(os.path.dirname(link))
+        os.symlink(os.path.join(out, "file.tmp"), link)
+        os.utime(link, (0, 0), follow_symlinks=False)
+        self.config("archive_days: 0\n")
+        self.assertNotIn("archive/snapshots/old.md", self.plan())
+        run_retention("apply", "--pm", self.pm)
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual(tree_hash(out), before)
+
+    def test_a_symlinked_duplicate_is_not_a_candidate(self):
+        out = self.outside()
+        big = pathlib.Path(out, "big.bin")
+        big.write_bytes(b"z" * 4096)
+        before = tree_hash(out)
+        self.config("duplicate_min_kb: 1\n")
+        self.closed("t1", **{"copy.bin": "z" * 4096})
+        self.write("t1/state.md", "status: closed\nCLOSED 2999-01-01\n")
+        link = os.path.join(self.pm, "t1", "link.bin")
+        os.symlink(big, link)
+        items = self.plan()
+        self.assertNotIn("t1/link.bin", items)
+        self.assertNotIn("t1/copy.bin", items, "a link is never taken as the original")
+        run_retention("apply", "--pm", self.pm)
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual(tree_hash(out), before)
 
     def outside(self):
         out = os.path.join(self.dir.name, "outside")
