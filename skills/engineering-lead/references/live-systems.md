@@ -37,7 +37,7 @@ When someone else (a person or their agents) also acts on the system:
 - **Align before recovery.** Recovery actions and the final cause analysis wait until the other operator and the user agree on who does what. Write the proposal and the evidence; do not race them.
 - **Build on their work.** When their change supersedes yours (for example an open PR doing the same thing), close yours with a note pointing at theirs.
 
-**Why**: during an incident the user ordered the controller stopped; another operator then restarted nodes, turned the controller back on, and merged a change that superseded the run's own PR. Without a shared record, the run would have reverted or duplicated that work. **The test**: for each change on the system since the run started, does the record say who made it, and did the run stay out of it?
+**Why**: during an incident another operator restarted nodes; after the user ordered the controller stopped, that operator turned it back on and merged a change that superseded the run's own PR. Without a shared record, the run would have reverted or duplicated that work. **The test**: for each change on the system since the run started, does the record say who made it, and did the run stay out of it?
 
 ## One standing monitor
 
