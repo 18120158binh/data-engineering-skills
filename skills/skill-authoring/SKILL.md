@@ -1,6 +1,6 @@
 ---
 name: skill-authoring
-description: Create, write, organize, and maintain agent skills. Turns the owner's experience, and evidence from real work, into components, and packages them into generic skills. Turns what the owner knows, evidence from real work, and runs without a skill into a generic skill whose rules each prevent a known failure and are tested with and without the skill. It prevents skills that sound right but change nothing, copy rules that already live elsewhere, or break when moved to another project. Do not use it for a one-off task, or when a run without a skill already does the job well.
+description: Create, write, organize, and maintain agent skills. Turns the owner's experience, and evidence from real work, into components, and packages them into generic skills. Use it when creating a new skill, turning experience, lessons, review comments, or incident notes into skills, adding to, splitting, merging, or retiring a skill, reviewing a skill draft, or when someone says "write a skill for this", "package what I know", or "make this a skill".
 metadata:
   version: "0.1"
 ---
