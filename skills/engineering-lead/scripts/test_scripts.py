@@ -11,6 +11,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -1208,6 +1209,179 @@ class RetentionTest(unittest.TestCase):
         self.assertIn("active/f.bin", left)
         self.assertIn("b/d.bin", left)
         self.assertNotIn("b/c.bin", left)
+
+    # Report-only by default
+
+    def test_a_bare_invocation_changes_nothing(self):
+        self.closed("done", **{"run.pid": "1"})
+        before = tree_hash(self.pm)
+        out = subprocess.run(
+            [sys.executable, str(HERE / "retention.py")],
+            capture_output=True,
+            encoding="utf-8",
+            cwd=self.dir.name,
+            check=False,
+        )
+        self.assertEqual(out.returncode, 2, "a subcommand is required")
+        self.assertEqual(tree_hash(self.pm), before)
+
+    # Protections, one per case
+
+    def test_an_active_batch_is_kept(self):
+        self.task("batch", "step: 4   status: active", **{"run.pid": "1"})
+        items = self.plan()
+        self.assertEqual(items["batch"]["class"], "keep")
+        self.assertNotIn("batch/run.pid", items)
+
+    def test_a_running_monitor_watching_the_task_is_kept(self):
+        self.closed("t1")
+        self.write(
+            "t1/state.md",
+            "status: closed\nmonitor: watch.py file --path t1/coder-1.md\nCLOSED 2020-01-01 merged #1\n",
+        )
+        result = os.path.join(self.pm, "t1", "coder-1.md")
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import time; time.sleep(30)",
+                "watch.py",
+                "file",
+                "--path",
+                result,
+            ]
+        )
+        try:
+            item = self.plan()["t1"]
+            self.assertEqual(item["class"], "keep")
+            self.assertIn("running process", item["reason"])
+        finally:
+            proc.kill()
+            proc.wait()
+
+    # Safe deletion boundaries
+
+    def outside(self):
+        out = os.path.join(self.dir.name, "outside")
+        os.makedirs(os.path.join(out, "dir"), exist_ok=True)
+        pathlib.Path(out, "file.tmp").write_bytes(b"outside file\x00\x01")
+        pathlib.Path(out, "dir", "data.tmp").write_bytes(b"outside dir file")
+        return out
+
+    def test_symlinks_out_of_the_task_folder_are_not_followed(self):
+        out = self.outside()
+        before = tree_hash(out)
+        self.config("keep_days: 0\n")
+        self.closed("t1", **{"r.md": "r"})
+        os.symlink(
+            os.path.join(out, "file.tmp"), os.path.join(self.pm, "t1", "link.tmp")
+        )
+        os.symlink(os.path.join(out, "dir"), os.path.join(self.pm, "t1", "linkdir"))
+        os.symlink(os.path.join(out, "file.tmp"), os.path.join(self.pm, "top.tmp"))
+        self.write("archive/t1.md", "".join(f"## {h}\nx\n" for h in SUMMARY))
+        code, out_text = run_retention("apply", "--pm", self.pm)
+        self.assertEqual(code, 0, out_text)
+        self.assertEqual(tree_hash(out), before, "targets are byte-identical")
+        self.assertFalse(os.path.lexists(os.path.join(self.pm, "t1", "linkdir")))
+        self.assertTrue(
+            os.path.islink(os.path.join(self.pm, "top.tmp")),
+            "a top-level symlink is kept",
+        )
+
+    def test_a_symlinked_task_folder_is_kept(self):
+        out = self.outside()
+        pathlib.Path(out, "dir", "state.md").write_text(
+            "status: closed\nCLOSED 2020-01-01\n", encoding="utf-8"
+        )
+        before = tree_hash(out)
+        os.symlink(os.path.join(out, "dir"), os.path.join(self.pm, "linked"))
+        self.assertIn("symlink", self.plan()["linked"]["reason"])
+        run_retention("apply", "--pm", self.pm)
+        self.assertEqual(tree_hash(out), before)
+
+    def test_temp_files_under_a_symlinked_parent_are_not_candidates(self):
+        out = self.outside()
+        before = tree_hash(out)
+        self.closed("t1")
+        os.symlink(os.path.join(out, "dir"), os.path.join(self.pm, "t1", "sub"))
+        items = self.plan()
+        self.assertFalse(any(k.startswith("t1/sub/") for k in items))
+        run_retention("apply", "--pm", self.pm)
+        self.assertEqual(tree_hash(out), before)
+
+    def test_a_summary_path_outside_the_task_folder_is_refused(self):
+        for task in ("../outside", "a/../../x", ".."):
+            code, _ = run_retention("summary", "--pm", self.pm, "--task", task)
+            self.assertEqual(code, 2, task)
+        self.assertFalse(os.path.exists(os.path.join(self.dir.name, "archive")))
+
+    # Configurable retention
+
+    def test_defaults_without_a_config_file(self):
+        import retention
+
+        os.remove(os.path.join(self.pm, "retention.yaml"))
+        cfg = retention.load_config(self.pm)
+        self.assertEqual((cfg["keep_days"], cfg["archive_days"]), (14, 90))
+        self.assertIn("*.pid", cfg["temp"])
+        self.assertEqual(cfg["lesson_log"], ["retros.md"])
+
+    def test_keep_days_from_the_config_changes_the_plan(self):
+        self.closed("t1")
+        self.write(
+            "t1/state.md",
+            f"status: closed\nCLOSED {datetime.date.fromordinal(datetime.datetime.now().astimezone().date().toordinal() - 5)}\n",
+        )
+        self.config("keep_days: 30\n")
+        self.assertEqual(self.plan()["t1"]["class"], "keep")
+        self.config("keep_days: 3\n")
+        self.assertEqual(self.plan()["t1"]["class"], "archive")
+
+    def test_archive_days_from_the_config_changes_the_plan(self):
+        old = self.write("archive/snapshots/state-1.md", "s")
+        ts = time.time() - 10 * 86400
+        os.utime(old, (ts, ts))
+        self.config("archive_days: 30\n")
+        self.assertNotIn("archive/snapshots/state-1.md", self.plan())
+        self.config("archive_days: 5\n")
+        self.assertEqual(
+            self.plan()["archive/snapshots/state-1.md"]["class"], "expired"
+        )
+
+    def test_temp_patterns_from_the_config_change_the_plan(self):
+        self.write("scratch.bin", "x")
+        self.assertEqual(self.plan()["scratch.bin"]["class"], "keep")
+        self.config('temp:\n  - "*.bin"\n')
+        items = self.plan()
+        self.assertEqual(items["scratch.bin"]["class"], "temp")
+        self.assertEqual(
+            items["retros.md.abc123.watched"]["class"],
+            "keep",
+            "a listed key replaces the default",
+        )
+
+    # Summary preservation
+
+    def test_the_summary_and_index_survive_later_applies(self):
+        self.config("keep_days: 0\narchive_days: 0\n")
+        self.closed("t1", **{"big.log": "x"})
+        self.write(
+            "archive/t1.md",
+            "# t1\n\n## Goal\ng\n## Outcome\nmerged\n## Decisions\nD-001 by the owner, 2026-11-01\n"
+            "## Changes\n#42 (abc1234)\n## Lessons\nl\n## Unresolved\nnone\n## Evidence\nnone kept\n",
+        )
+        code, out = run_retention("apply", "--pm", self.pm)
+        self.assertEqual(code, 0, out)
+        summary = pathlib.Path(self.pm, "archive", "t1.md")
+        index = pathlib.Path(self.pm, "archive", "index.md")
+        for p in (summary, index):
+            os.utime(p, (0, 0))
+        code, out = run_retention("apply", "--pm", self.pm)
+        self.assertEqual((code, out.strip()), (0, "nothing to do"))
+        text = summary.read_text(encoding="utf-8")
+        for part in ("D-001 by the owner", "merged", "#42 (abc1234)", "## Removed"):
+            self.assertIn(part, text)
+        self.assertIn("t1: [summary](t1.md)", index.read_text(encoding="utf-8"))
 
     def test_summary_refuses_an_open_task(self):
         self.task("active", "status: active")
