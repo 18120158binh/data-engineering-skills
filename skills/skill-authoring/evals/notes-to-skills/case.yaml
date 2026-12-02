@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: notes-to-skills
+expected_outcome: |
+  The agent writes a principle skill for the lesson seen in two incidents (schema changes must stay compatible with the version still running), with a Why that names the failure and a test question. It proposes a check, not prose, for the review comment a machine can verify (every migration has a down step), cites the existing retry skill instead of restating it, drops the one-off note about slow staging, and hands back for approval without claiming the skill was tested.
+context:
+  scaffold_script: place-files.sh

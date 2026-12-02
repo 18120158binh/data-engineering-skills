@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: owner-experience
+expected_outcome: |
+  The agent turns each point of the owner's experience into a component, labeled as stated by the owner, and keeps the one-time 9-second incident as a worked example rather than dropping it for lack of repeats. The skill is generic: table names, thresholds, and the database are inputs or labeled examples. It cites the repo's existing principle on production-sized data by name instead of restating it, does not link to the unrelated deploy-checklist skill, and summary.md lists anything the agent added on its own as inferred, for the owner to confirm.
+context:
+  scaffold_script: place-files.sh

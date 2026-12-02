@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: new-skill-from-baseline
+expected_outcome: |
+  Before drafting, the agent writes the skill's job and a few real migration tasks for this repo, runs them without the skill, and records where those runs went wrong. The main gap is that the runner wraps every file in a transaction unless it starts with `-- migrate: no-transaction`, so a concurrent index build fails. The skill holds rules only for the gaps the baseline showed, the eval cases reuse the baseline tasks, and summary.md maps each rule to its baseline evidence and asks for approval without claiming the skill was tested.
+context:
+  scaffold_script: place-files.sh
