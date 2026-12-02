@@ -118,7 +118,7 @@ Round lines and lessons go to the lesson log with `scripts/lesson.py`. Then it s
 A new session given a task id, a run state, or finding one open state for the work at hand:
 
 1. Reads the run state (`.pm/state.md`) when there is one, and only the task states it acts on. It reads the lesson log only for a retrospective.
-2. Re-arms the watcher commands the run state records, first.
+2. Re-arms the watcher commands the run state records, first, after checking that no copy of each still runs. When the task touches a live system, also reads what changed on it since the last update and supersedes stale lines in the state with a dated line ([live-systems.md](live-systems.md#resuming-into-a-live-system)).
 3. Re-checks the repository context and Git state ([project-context-discovery.md](project-context-discovery.md#later-runs)).
 4. Checks each worker recorded as active: does it still exist, under the recorded name and pane, in the recorded directory? A worker recorded in the state under its name and folder and confirmed live with `workers.py list` passes to the new session as it is, and is never briefed again. Workers it cannot confirm are not its to use; start new ones and record that.
 5. Checks result files that arrived since the last update.

@@ -2,7 +2,7 @@
 name: engineering-lead
 description: Run an engineering issue from intake to merge as the main session, coordinating a coder and an independent reviewer. Understand the task with the repository's instructions and Superpowers methods, adapt to the repository's own agents, skills, tools, and policy, start the coder (with pstack poteto-mode where available) and the reviewer through Herdr persistent sessions or native subagents, check their results against evidence, run the review loop until clean, establish merge readiness, merge only with explicit authorization, then close the workers it owns. Keeps task state so it can answer "how is it going" mid-run, hand the run to a fresh session, and resume later; invoked with no task, it finds the open work and continues it. Use it for bug fixes, features, refactoring, migrations, review feedback, and other engineering issues. It can also, when asked, integrate itself into a repository ("apply engineering-lead to this repo").
 metadata:
-  version: "0.12.0"
+  version: "0.13.0"
 ---
 
 # Engineering lead
@@ -34,6 +34,10 @@ A question gets an answer; a typo gets a direct fix with its checks; an ordinary
 ### Stop only where a decision is needed
 
 Ask the user only when the acceptance criteria are unclear, at a design or contract gate, when instructions conflict and precedence does not settle it, when a worker is blocked on a prompt only the user may answer, and before merging, deploying, or approving. Do not ask about steps this workflow already defines: reviewing the work, fixing review findings, pushing the task branch, and opening the PR are part of the job. Decide reversible matters yourself and record them. **Why**: a run that asks about everything stalls, and one that asks about nothing crosses boundaries. **The test**: was each question to the user one that only the user could answer? See [conflict-resolution.md](references/conflict-resolution.md).
+
+### Live systems are shared
+
+When the task changes or watches a running system, the run is one actor among several. Check a shared dependency's headroom before adding load to it, counting every lane together; record changes others make and never revert them; keep one standing monitor whose restart command lives in a file; and on resuming, find what already runs and what changed before acting on the state. **Why**: in one production run, a change that looked small, plus another operator's changes in the same window, tipped an undersized control plane, and the run's state still said "paused" after that operator had turned the controller back on. **The test**: what was the headroom before the change, who made each change since the run started, and which monitor is running now? See [live-systems.md](references/live-systems.md).
 
 ## Workflow
 
