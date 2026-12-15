@@ -90,6 +90,8 @@ Worker evidence is enough for an assignment once the main session has checked it
 
 ## The reviewer brief
 
+**Review gates.** Before starting reviewers, read the gates the repository requires from the MR's changed paths. The default is one standards reviewer per task. Add an independent security reviewer only when repository policy requires one (for example, a protected path), and run the two in parallel, each in a separate worker. Never let one worker sign both roles. Each brief names the reviewer's role and how to record its approval (for example, `review_claim.py claim --role <role>` on the exact head). A review is not done until that record exists for the current commit. Check every required record before any merge attempt, and reuse the reviewers you have across related MRs. When a worker stops on a role conflict, resolve it in the same turn and never leave the run idle. **Why**: in one run the first reviewer was briefed for security only, the gate found no standards record and refused the merge, and the workers sat idle until the user noticed.
+
 The reviewer gets the material to judge for itself, not the coder's summary:
 
 - the original issue and its acceptance criteria;
